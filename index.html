@@ -680,6 +680,7 @@
     Initiatives    - columns: title, description, status
     Officers       - columns: name, title, email, image_url
     Senators       - columns: name, title, email, image_url
+    Homepage_URLs  - column B: links, rows 2–5 (the Documents list in the sidebar)
 ──────────────────────────────────────────────────────────────────── -->
   <script>
  // const response = await fetch("https://sgovsite.t-ra-jenkins3.workers.dev/");
@@ -788,7 +789,7 @@
 
       <section>
         <h2>Documents</h2>
-        <ul class="doclist">
+        <ul class="doclist" id="documentsList">
           <li><a href="https://drive.google.com/drive/folders/1T37qgyUEZ53HvDT4locyv73HNXFNd2Je?usp=sharing">Past meeting agendas</a><span>From the current administration</span></li>
           <li><a href="https://docs.google.com/spreadsheets/d/1DptE6QX7fhF6doVmhAb64nZnBTKMe5E9ylrprfOs5sQ/edit?usp=sharing">Budget and funding</a><span>The current budget</span></li>
           <li><a href="https://docs.google.com/document/d/1ePOLB9iLWt3NL7QNimzh6SgOOHLwK5fAb7POu6TOA8g/edit?usp=sharing">Constitution</a><span>Our founding document</span></li>
@@ -898,18 +899,24 @@
   // }
 
   // ── SHEETS API HELPER ────────────────────────────────────────────────
-  // Fetches a named sheet tab and returns an array of objects keyed by the
-  // first-row headers (case-insensitive, trimmed).
-  async function fetchSheet(tabName) {
+  const SHEET_ENDPOINT = 'https://sgovsite.t-ra-jenkins3.workers.dev/';
+
+  // Fetches a named sheet tab and returns its raw rows (header row included).
+  async function fetchSheetRows(tabName) {
     const range = `${tabName}!A:Z`;
-    const url = `https://sgovsite.t-ra-jenkins3.workers.dev/?range=${encodeURIComponent(range)}`;
-    const res = await fetch(url);
+    const res = await fetch(`${SHEET_ENDPOINT}?range=${encodeURIComponent(range)}`);
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err?.error?.message || `HTTP ${res.status} fetching tab "${tabName}"`);
     }
     const json = await res.json();
-    const rows = json.values || [];
+    return json.values || [];
+  }
+
+  // Fetches a named sheet tab and returns an array of objects keyed by the
+  // first-row headers (case-insensitive, trimmed).
+  async function fetchSheet(tabName) {
+    const rows = await fetchSheetRows(tabName);
     if (rows.length < 2) return [];          // header row only or empty
     const headers = rows[0].map(h => h.trim().toLowerCase());
     return rows.slice(1)
@@ -1093,14 +1100,31 @@
   }
 
 
+  // ── DOCUMENTS ────────────────────────────────────────────────────────
+  // The labels and descriptions are written in the markup; only each link's
+  // href is pulled from the Homepage_URLs tab. Column B, rows 2–5, map to the
+  // four documents in order. Blank or invalid cells leave the static href.
+  function updateDocumentLinks(rows) {
+    const links = document.querySelectorAll('#documentsList a');
+    const urls = rows.slice(1)               // row 1 is the "Name | Link" header
+      .map(r => String(r[1] || '').trim());
+
+    links.forEach((a, i) => {
+      const url = urls[i];
+      if (url && /^(https?:\/\/|\/)/i.test(url)) a.setAttribute('href', url);
+    });
+  }
+
+
   // ── INIT ─────────────────────────────────────────────────────────────
   async function init() {
     // Fire all fetches in parallel
-    const [announcements, meetings, initiatives, senators] = await Promise.allSettled([
+    const [announcements, meetings, initiatives, senators, documents] = await Promise.allSettled([
       fetchSheet('Announcements'),
       fetchSheet('Meetings/Events'),
       fetchSheet('Initiatives'),
       fetchSheet('Senators'),
+      fetchSheetRows('Homepage_URLs'),
     ]);
 
     // Announcements
@@ -1137,11 +1161,16 @@
       });
     }
 
+    // Documents — only the hrefs update; labels stay in the markup
+    if (documents.status === 'fulfilled') {
+      updateDocumentLinks(documents.value);
+    }
+
     ['announcementsGrid','meetingsList','initiativesList'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.setAttribute('aria-busy', 'false');
     });
-    document.getElementById('liveStatus').textContent = 'Announcements, meetings and initiatives updated.';
+    document.getElementById('liveStatus').textContent = 'Announcements, meetings, initiatives and documents updated.';
   }
   init();
 </script>
